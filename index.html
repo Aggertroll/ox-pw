@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="OX-PW">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#5a0f17">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
+<title>OX-PW</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: #5a0f17;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 24px; padding: env(safe-area-inset-top) 24px env(safe-area-inset-bottom);
+  }
+  #eingabe, #go, #ergebnis {
+    width: min(80vw, 340px); height: 96px; border: 0; border-radius: 16px;
+    font-size: 56px; text-align: center; font-family: inherit;
+  }
+  #eingabe { background: #fff; color: #1d1d1b; outline: none; }
+  #eingabe::placeholder { color: #bbb; font-size: 32px; }
+  #go { background: #6f7d3c; color: #fff; font-weight: 700; }
+  #go:active { filter: brightness(1.15); }
+  #ergebnis {
+    background: #fff; color: #1d1d1b; display: flex; align-items: center; justify-content: center;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 48px;
+    user-select: text; -webkit-user-select: text;
+  }
+  #ergebnis.klein { font-family: inherit; font-size: 28px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <input id="eingabe" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+  <button id="go">Go</button>
+  <div id="ergebnis" hidden></div>
+<script>
+const PIN_KEY = "ox-pw-pin";
+const eingabe = document.getElementById("eingabe");
+const go = document.getElementById("go");
+const ergebnis = document.getElementById("ergebnis");
+let tabelle = null;   // [zeile 0-5][spalte 0-9]
+let daten = null;     // verschlüsselte data.json
+
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+
+async function entschluesseln(pin) {
+  const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: b64(daten.salt), iterations: daten.iter, hash: "SHA-256" },
+    base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(daten.iv) }, key, b64(daten.ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+
+function pinModus() {
+  eingabe.type = "password";
+  eingabe.removeAttribute("inputmode");
+  eingabe.removeAttribute("maxlength");
+  eingabe.placeholder = "PIN";
+}
+function nummerModus() {
+  eingabe.type = "text";
+  eingabe.inputMode = "numeric";
+  eingabe.pattern = "[0-9]*";
+  eingabe.maxLength = 2;
+  eingabe.placeholder = "";
+}
+
+function zeige(text, klein) {
+  ergebnis.textContent = text;
+  ergebnis.classList.toggle("klein", !!klein);
+  go.hidden = true;
+  ergebnis.hidden = false;
+  eingabe.blur();
+}
+
+function nachschlagen(s) {
+  if (!/^\d{1,2}$/.test(s)) return "—";
+  const n = parseInt(s, 10);
+  const wert = tabelle[Math.floor(n / 10)]?.[n % 10];
+  return wert ? wert : "—";
+}
+
+async function los() {
+  const s = eingabe.value.trim();
+  if (tabelle) { zeige(nachschlagen(s)); return; }
+  if (!daten || !s) return;
+  try {
+    tabelle = await entschluesseln(s);
+    localStorage.setItem(PIN_KEY, s);
+    eingabe.value = "";
+    nummerModus();
+    zeige("PIN gespeichert", true);
+  } catch {
+    zeige("falsche PIN", true);
+  }
+}
+
+function neu() {
+  eingabe.value = "";
+  ergebnis.hidden = true;
+  go.hidden = false;
+}
+
+go.addEventListener("click", los);
+eingabe.addEventListener("keydown", e => { if (e.key === "Enter") los(); });
+eingabe.addEventListener("focus", neu);
+eingabe.addEventListener("click", neu);
+
+(async () => {
+  daten = await (await fetch("data.json", { cache: "no-cache" })).json();
+  const pin = localStorage.getItem(PIN_KEY);
+  if (pin) {
+    try { tabelle = await entschluesseln(pin); nummerModus(); return; }
+    catch { localStorage.removeItem(PIN_KEY); }
+  }
+  pinModus();
+})();
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
