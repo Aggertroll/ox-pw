@@ -1,4 +1,4 @@
-const CACHE = "ox-pw-v1";
+const CACHE = "ox-pw-v2";
 const FILES = ["./", "index.html", "manifest.json", "icon-180.png", "icon-512.png", "data.json"];
 
 self.addEventListener("install", e => {
